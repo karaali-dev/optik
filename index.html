@@ -22,8 +22,10 @@ p{margin:6px 0}
 button{font:inherit;font-weight:600;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 16px;cursor:pointer}
 button:focus-visible{outline:3px solid var(--main);outline-offset:2px}
 .btn{display:block;text-align:center;text-decoration:none;font-weight:600;border-radius:10px;padding:12px 16px;margin-top:12px}
-#name{font:inherit;width:100%;min-height:48px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--bg);color:var(--ink);margin-top:4px}
+.ask button[aria-pressed=true]{background:var(--main);border-color:var(--main);color:#fff}
+#name,.field{font:inherit;width:100%;min-height:48px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--bg);color:var(--ink);margin-top:4px}
 .primary{background:var(--main);border-color:var(--main);color:#fff}
+button:disabled{opacity:.45;cursor:default}
 .stack{display:grid;gap:10px;margin-top:14px}
 .msg{background:var(--warnbg);color:var(--warn)}
 .nums{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;gap:4px}
@@ -60,11 +62,12 @@ button:focus-visible{outline:3px solid var(--main);outline-offset:2px}
 <section id="msg" class="card msg" role="alert" hidden></section>
 <section id="askbox" class="card" hidden>
   <h2>Emin olamadığım işaretler</h2>
-  <p class="soft">Bu sorularda hangi şıkkı işaretlediğini sen seç.</p>
+  <p class="soft">Bunları tahmin etmiyorum, doğrusunu sen seç.</p>
   <div id="asks"></div>
   <button class="primary" id="done" style="width:100%" disabled>Sonucu göster</button>
 </section>
 <section id="result" class="card" aria-live="polite" hidden>
+  <p id="who" style="margin:0 0 10px;font-weight:700"></p>
   <div class="nums">
     <div><b id="d" style="color:var(--ok)"></b><span>Doğru</span></div>
     <div><b id="y" style="color:var(--bad)"></b><span>Yanlış</span></div>
@@ -77,8 +80,8 @@ button:focus-visible{outline:3px solid var(--main);outline-offset:2px}
 </section>
 <section id="send" class="card" hidden>
   <h2>Öğretmenine gönder</h2>
-  <p class="soft">İstersen sonucunu WhatsApp'tan gönder. Mesajda yazdığın ad, doğru, yanlış, boş ve net sayın, yanlış ve boş soru numaraların olur. Fotoğraf gönderilmez.</p>
-  <label for="name">Adın</label>
+  <p class="soft">İstersen sonucunu WhatsApp'tan gönder. Mesajda öğrenci numaran, yazdığın ad, doğru, yanlış, boş ve net sayın, yanlış ve boş soru numaraların olur. Fotoğraf gönderilmez.</p>
+  <label for="name">Adın (istersen)</label>
   <input id="name" type="text" maxlength="40" autocomplete="off">
   <a id="wa" class="btn primary" target="_blank" rel="noopener noreferrer">Öğretmenime gönder</a>
   <p class="soft">WhatsApp açılınca öğretmenini sen seçersin; mesaj sen gönderene kadar gitmez.</p>
@@ -94,7 +97,8 @@ button:focus-visible{outline:3px solid var(--main);outline-offset:2px}
 <script>
 "use strict";
 // Ölçüler (mm) test_hazirla/optik.py ile AYNI olmalıdır.
-const FORM={MARK:6,SIDE:8,BLOCK_W:33,BLOCK_GAP:3,NUM_W:6.5,STEP_X:5.3,RADIUS:2.1,ROW0:11,STEP_Y:5.6,TAIL:8};
+const FORM={MARK:5,SIDE:6.5,BLOCK_W:27,BLOCK_GAP:3,NUM_W:5.5,STEP_X:4.2,RADIUS:1.55,NO_ROW0:10.5,NO_GAP:6,STEP_Y:4.2,TAIL:6};
+const M=FORM.MARK/2;               // köşe karesi ve kılavuz çizgilerinin merkezi
 const LET="ABCDE", LOW=0.08, HIGH=0.24;
 const $=id=>document.getElementById(id);
 
@@ -113,7 +117,7 @@ function decode(h){
   try{
     const s=atob(h.replace(/-/g,"+").replace(/_/g,"/")), a=Uint8Array.from(s,c=>c.charCodeAt(0));
     const c=crc8(a.slice(0,-1)),n=a[1];
-    if(a.length<10||c!==a[a.length-1]||a[0]!==1||!n||n>120||a.length<9+Math.ceil(n*3/8))return null;
+    if(a.length<10||c!==a[a.length-1]||a[0]!==3||!n||n>120||a.length<9+Math.ceil(n*3/8))return null;
     const ans=[];
     for(let i=0;i<n;i++){
       let v=0;
@@ -130,10 +134,17 @@ function decode(h){
 const rowsFor=(n,b)=>Math.ceil(n/b);
 const blockOptions=n=>[1,2,3].filter(b=>b===1||rowsFor(n,b)<rowsFor(n,b-1));
 const formW=b=>2*FORM.SIDE+b*FORM.BLOCK_W+(b-1)*FORM.BLOCK_GAP;
-const formH=r=>FORM.ROW0+(r-1)*FORM.STEP_Y+FORM.TAIL+FORM.MARK/2;
-function bubble(i,rows,k){
-  const b=Math.floor(i/rows),r=i%rows;
-  return [FORM.SIDE+b*(FORM.BLOCK_W+FORM.BLOCK_GAP)+FORM.NUM_W+FORM.STEP_X*(k+.5),FORM.ROW0+r*FORM.STEP_Y,r];
+const noRows=b=>b===1?4:2;        // öğrenci no satırları (dar formda 0-4 / 5-9 ayrı satırda)
+const row0=b=>FORM.NO_ROW0+(noRows(b)-1)*FORM.STEP_Y+FORM.NO_GAP;
+const rowYs=(b,r)=>[...Array(noRows(b)+r)].map((_,i)=>i<noRows(b)?FORM.NO_ROW0+i*FORM.STEP_Y:row0(b)+(i-noRows(b))*FORM.STEP_Y);
+const formH=(r,b)=>row0(b)+(r-1)*FORM.STEP_Y+FORM.TAIL+FORM.MARK/2;
+function bubble(i,F,k){             // -> x, y, satır sırası
+  const b=Math.floor(i/F.rows),r=i%F.rows;
+  return [FORM.SIDE+b*(FORM.BLOCK_W+FORM.BLOCK_GAP)+FORM.NUM_W+FORM.STEP_X*(k+.5),row0(F.b)+r*FORM.STEP_Y,noRows(F.b)+r];
+}
+function digit(place,d,F){          // öğrenci no: 0 onlar, 1 birler
+  const r=F.b===1?2*place+(d>4):place,c=F.b===1?d%5:d;
+  return [FORM.SIDE+FORM.NUM_W+FORM.STEP_X*(c+.5),FORM.NO_ROW0+r*FORM.STEP_Y,r];
 }
 function homography(s,d){           // 4 nokta: s -> d
   const A=[];
@@ -197,17 +208,17 @@ function squares(G,win,t){          // koyu, dolu, kareye benzeyen parçalar
 }
 function scoreForm(G,H,b,n){        // yön çubuğu ve kılavuz çizgileri yerinde mi (0..1)
   const r=rowsFor(n,b),W=formW(b),at=(x,y)=>{const p=map(H,x,y);return px(G,p[0],p[1]);};
-  const bar=Math.max(at(11,3),at(13,3),at(15,3)),bw=Math.min(at(7.6,3),at(13,6));
+  const bar=Math.max(at(8.4,M),at(9.8,M),at(11.2,M)),bw=Math.min(at(6,M),at(9.8,5));
   if(bar<0||bw<0||bar>bw*.72)return 0;
   let ok=0;
-  for(const x of [3,W-3])for(let i=0;i<r;i++){
-    const y=FORM.ROW0+i*FORM.STEP_Y;
+  const ys=rowYs(b,r);
+  for(const x of [M,W-M])for(const y of ys){
     let d=1e9;
-    for(const e of [-1,-.5,0,.5,1]){const v=at(x,y+e);if(v>=0&&v<d)d=v;}
-    const u=Math.max(at(x,y-2.8),at(x,y+2.8));
+    for(const e of [-.9,-.45,0,.45,.9]){const v=at(x,y+e);if(v>=0&&v<d)d=v;}
+    const u=Math.max(at(x,y-2.1),at(x,y+2.1));
     if(u>0&&d<u*.75)ok++;
   }
-  return ok/(2*r);
+  return ok/(2*ys.length);
 }
 function findForm(G,n){
   let best=null;
@@ -228,9 +239,9 @@ function findForm(G,n){
       ar/=2;
       const mean=(P[0].a+P[1].a+P[2].a+P[3].a)/4;
       for(const b of blockOptions(n)){
-        const W=formW(b),Hh=formH(rowsFor(n,b)),want=(W-6)*(Hh-6)/36;
+        const W=formW(b),Hh=formH(rowsFor(n,b),b),want=(W-2*M)*(Hh-2*M)/(4*M*M);
         if(ar/mean<want*.6||ar/mean>want*1.6)continue;
-        const src=[[3,3],[W-3,3],[W-3,Hh-3],[3,Hh-3]];
+        const src=[[M,M],[W-M,M],[W-M,Hh-M],[M,Hh-M]];
         for(let r=0;r<4;r++){
           const H=homography(src,[0,1,2,3].map(e=>[P[(e+r)%4].x,P[(e+r)%4].y]));
           if(!H)continue;
@@ -246,25 +257,25 @@ function findForm(G,n){
 function codeOk(G,F,code){          // üst şeritteki 8 bitlik test kodu bu karekodla aynı mı
   const at=(x,y)=>{const p=map(F.H,x,y);return px(G,p[0],p[1]);};
   for(let i=0;i<8;i++){
-    const x=20.8+2.6*i,w=Math.max(at(x,.3),at(x,6)),v=(at(x-.3,3)+at(x+.3,3)+at(x,2.7)+at(x,3.3))/4;
+    const x=14.95+2.4*i,w=Math.max(at(x,.1),at(x,5)),v=(at(x-.3,M)+at(x+.3,M)+at(x,M-.3)+at(x,M+.3))/4;
     if((v<w*.7)!==!!(code>>(7-i)&1))return false;
   }
   return true;
 }
 function rowShift(G,F){             // kâğıt kıvrımı: her satırda kılavuz çizgisinin gerçek yeri
-  const W=formW(F.b),out=[];
-  for(let r=0;r<F.rows;r++){
-    const y=FORM.ROW0+r*FORM.STEP_Y,s=[];
-    for(const x of [3,W-3]){
+  const W=formW(F.b),out=[],last=[0,0];
+  for(const y of rowYs(F.b,F.rows)){
+    const s=[];
+    for(const [j,x] of [[0,M],[1,W-M]]){   // arama, bir önceki satırdaki kaymanın çevresinde yapılır
       const v=[];let mx=0;
-      for(let e=-2.2;e<=2.21;e+=.1){
+      for(let e=last[j]-1.6;e<=last[j]+1.61;e+=.1){
         let t=0,c=0;
-        for(const o of [-1,-.5,0,.5,1]){const p=map(F.H,x+o,y+e),g=px(G,p[0],p[1]);if(g>=0){t+=g;c++;}}
+        for(const o of [-.8,-.4,0,.4,.8]){const p=map(F.H,x+o,y+e),g=px(G,p[0],p[1]);if(g>=0){t+=g;c++;}}
         const g=c?t/c:255;v.push([e,g]);if(g>mx)mx=g;
       }
       let a=0,b=0;
       for(const [e,g] of v){const d=Math.max(0,.75-g/mx);a+=d*e;b+=d;}
-      s.push(b>.5?a/b:null);
+      s.push(b>.5?a/b:null);if(b>.5)last[j]=a/b;
     }
     if(s[0]===null)s[0]=s[1]===null?0:s[1];
     if(s[1]===null)s[1]=s[0];
@@ -274,17 +285,17 @@ function rowShift(G,F){             // kâğıt kıvrımı: her satırda kılavu
 }
 function readMarks(G,F,n){
   const sh=rowShift(G,F),W=formW(F.b),D=[],pos=[];
-  for(let i=0;i<n;i++){
+  for(let i=0;i<n+2;i++){           // son iki sıra: öğrenci no (onlar, birler)
     const row=[],pp=[];
-    for(let k=0;k<5;k++){
-      let [x,y,r]=bubble(i,F.rows,k);
-      const f=(x-3)/(W-6);y+=sh[r][0]*(1-f)+sh[r][1]*f;
+    for(let k=0;k<(i<n?5:10);k++){
+      let [x,y,r]=i<n?bubble(i,F,k):digit(i-n,k,F);
+      const f=(x-M)/(W-2*M);y+=sh[r][0]*(1-f)+sh[r][1]*f;
       let t=0,c=0;
-      for(let a=-1.5;a<=1.51;a+=.3)for(let b=-1.5;b<=1.51;b+=.3)if(a*a+b*b<=2.3){
+      for(let a=-1;a<=1.01;a+=.2)for(let b=-1;b<=1.01;b+=.2)if(a*a+b*b<=1.05){
         const p=map(F.H,x+a,y+b),g=px(G,p[0],p[1]);if(g>=0){t+=g;c++;}
       }
       const u=[];
-      for(const [a,b] of [[-2.65,-2.6],[2.65,-2.6],[-2.65,2.6],[2.65,2.6],[0,-2.8],[0,2.8]]){
+      for(const [a,b] of [[-2.1,-2.1],[2.1,-2.1],[-2.1,2.1],[2.1,2.1]]){
         const p=map(F.H,x+a,y+b),g=px(G,p[0],p[1]);if(g>=0)u.push(g);
       }
       u.sort((a,b)=>b-a);
@@ -301,7 +312,7 @@ function readMarks(G,F,n){
     if(s[0][0]>=HIGH&&s[1][0]<LOW)return {v:s[0][1],row};
     return {v:null,row};            // silik, silinmiş ya da çift işaret: öğrenciye sorulur
   });
-  return {marks,pos,base};
+  return {marks:marks.slice(0,n),no:marks.slice(n),pos,base};
 }
 function readForm(img,n,code){
   const G=toGray(img),F=findForm(G,n);
@@ -322,6 +333,7 @@ function gate(){                    // öğretmenin seçtiği açılış zamanı
 function show(id,on){$(id).hidden=!on;}
 function say(t){$("msg").textContent=t||"";show("msg",!!t);}
 if(T){$("lead").textContent=(T.name?T.name+", ":"")+T.n+" soruluk test";gate();}
+else if(/^#A[Q-Za-v]/.test(location.hash))say("Bu kâğıt programın eski sürümüyle basılmış ve artık okunamıyor. Öğretmeninden testin yeni baskısını iste.");
 else say("Bu sayfayı testin üzerindeki karekodu telefonunun kamerasıyla okutarak aç.");
 addEventListener("hashchange",()=>location.reload());
 $("cam").onclick=()=>$("fcam").click();
@@ -335,7 +347,7 @@ $("fcam").onchange=$("fgal").onchange=async e=>{
   const url=URL.createObjectURL(f);
   try{
     const im=new Image();im.src=url;await im.decode();
-    const k=Math.min(1,1800/Math.max(im.naturalWidth,im.naturalHeight)),c=$("view");
+    const k=Math.min(1,2200/Math.max(im.naturalWidth,im.naturalHeight)),c=$("view");
     c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
     const x=c.getContext("2d",{willReadFrequently:true});x.drawImage(im,0,0,c.width,c.height);
     handle(readForm(x.getImageData(0,0,c.width,c.height),T.n,T.code));
@@ -354,20 +366,38 @@ function handle(r){
   const bad=r.marks.filter(m=>m.v===null).length;
   if(bad>Math.max(6,T.n*.4)){say("İşaretlerin çoğu net okunamadı. Daha aydınlık bir yerde, yakından yeniden çek.");return;}
   say("");R=r;R.ans=r.marks.map(m=>m.v);
+  const ok=r.no.every(m=>m.v!==null&&m.v>=0);
+  R.no=ok?r.no.map(m=>m.v).join(""):null;       // null: sorulacak, "": numarasız
+  R.no0=R.no;
   const asks=$("asks");asks.textContent="";
+  if(!ok)asks.append(askNo());
   r.marks.forEach((m,i)=>{if(m.v===null)asks.append(askRow(i));});
-  draw();show("askbox",bad>0);show("photo",true);
+  draw();show("askbox",bad>0||!ok);show("photo",true);
   $("done").disabled=true;
-  if(bad)$("askbox").scrollIntoView({behavior:"smooth"});else finish();
+  if(bad||!ok)$("askbox").scrollIntoView({behavior:"smooth"});else finish();
+}
+function changed(){
+  $("done").disabled=R.no===null||R.ans.some(z=>z===null);show("result",false);show("send",false);draw();
+}
+function askNo(){
+  const d=document.createElement("div");d.className="ask";
+  const l=document.createElement("label"),f=document.createElement("input"),p=document.createElement("p"),b=document.createElement("button");
+  l.textContent="Öğrenci numaran";l.htmlFor=f.id="no";l.style.fontWeight="700";
+  p.className="soft";p.textContent="Formdaki numara boş ya da net değil. İki haneli yaz, örneğin 01.";
+  f.type="text";f.inputMode="numeric";f.maxLength=2;f.autocomplete="off";f.className="field";
+  b.textContent="Numaram yok";b.style.cssText="width:100%;margin-top:8px";b.setAttribute("aria-pressed","false");
+  f.oninput=()=>{R.no=/^\d\d$/.test(f.value)?f.value:null;b.setAttribute("aria-pressed","false");changed();};
+  b.onclick=()=>{R.no="";f.value="";b.setAttribute("aria-pressed","true");changed();};
+  d.append(l,p,f,b);return d;
 }
 function askRow(i){
   const d=document.createElement("div");d.className="ask";
   const t=document.createElement("strong");t.textContent=(i+1)+". soru";d.append(t);
-  const c=document.createElement("canvas"),k=12,w=34,h=6.4;c.width=w*k;c.height=h*k;
+  const c=document.createElement("canvas"),k=14,w=26,h=4.8;c.width=w*k;c.height=h*k;
   const x=c.getContext("2d"),im=x.createImageData(c.width,c.height),v=$("view");
   const S=v.getContext("2d").getImageData(0,0,v.width,v.height),[bx,by]=R.pos[i][0];
   for(let y=0;y<c.height;y++)for(let q=0;q<c.width;q++){
-    const p=map(R.F.H,bx-9+q/k,by-h/2+y/k),sx=Math.round(p[0]),sy=Math.round(p[1]),o=4*(y*c.width+q);
+    const p=map(R.F.H,bx-7+q/k,by-h/2+y/k),sx=Math.round(p[0]),sy=Math.round(p[1]),o=4*(y*c.width+q);
     if(sx>=0&&sy>=0&&sx<S.width&&sy<S.height){const s=4*(sy*S.width+sx);for(let e=0;e<3;e++)im.data[o+e]=S.data[s+e];}
     im.data[o+3]=255;
   }
@@ -378,7 +408,7 @@ function askRow(i){
     b.onclick=()=>{
       R.ans[i]=val;
       d.querySelectorAll("button").forEach(z=>z.setAttribute("aria-pressed",String(z===b)));
-      $("done").disabled=R.ans.some(z=>z===null);show("result",false);show("send",false);draw();
+      changed();
     };
     box.append(b);
   };
@@ -392,10 +422,10 @@ function draw(){
   if(!photo||photo.R!==R)photo={R,d:x.getImageData(0,0,c.width,c.height)};
   x.putImageData(photo.d,0,0);
   x.strokeStyle="#2563eb";x.lineWidth=Math.max(2,c.width/300);
-  R.ans.forEach((a,i)=>{
+  R.ans.concat(R.no&&R.no===R.no0?[+R.no[0],+R.no[1]]:[]).forEach((a,i)=>{
     if(a===null||a<0)return;
     const [X,Y]=R.pos[i][a];x.beginPath();
-    for(let t=0;t<=24;t++){const p=map(R.F.H,X+2.7*Math.cos(t*Math.PI/12),Y+2.7*Math.sin(t*Math.PI/12));t?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]);}
+    for(let t=0;t<=24;t++){const p=map(R.F.H,X+2*Math.cos(t*Math.PI/12),Y+2*Math.sin(t*Math.PI/12));t?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]);}
     x.stroke();
   });
 }
@@ -406,6 +436,7 @@ function grade(ans,T){
 }
 function finish(){
   const g=grade(R.ans,T);
+  $("who").textContent=R.no?"Öğrenci no: "+R.no:"";
   $("d").textContent=g.d;$("y").textContent=g.wrong.length;$("b").textContent=g.blank.length;
   $("n").textContent=g.net.toLocaleString("tr-TR",{maximumFractionDigits:2});
   $("rule").textContent=T.net?T.net+" yanlış 1 doğruyu götürür.":"Yanlışlar doğruyu götürmez.";
@@ -418,6 +449,7 @@ let G=null;
 function message(){                 // yalnızca bağlantıyı hazırlar; gönderme WhatsApp'ta, öğrencinin elinde
   const net=G.net.toLocaleString("tr-TR",{maximumFractionDigits:2}),name=$("name").value.trim();
   const l=["Test: "+(T.name||T.n+" soruluk test")];
+  if(R.no)l.push("Öğrenci no: "+R.no);
   if(name)l.push("Ad: "+name);
   l.push("Doğru: "+G.d+", Yanlış: "+G.wrong.length+", Boş: "+G.blank.length+", Net: "+net);
   if(G.wrong.length)l.push("Yanlış sorular: "+G.wrong.join(", "));
